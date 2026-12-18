@@ -1,0 +1,10 @@
+# Local Temporal Proxy example: caller -> localhost:7234 -> dev server :7233.
+hostPort: 127.0.0.1:7234
+
+routing:
+  default: local
+
+upstreams:
+  - name: local
+    hostPort: 127.0.0.1:7233
+    insecure: true
