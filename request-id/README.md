@@ -7,7 +7,7 @@ The two IDs in the current Temporal Cloud ingress path have different meanings:
 - **Incoming `x-request-id`:** the value that a caller or customer proxy sent to Temporal's edge. This example generates a UUIDv4 when none is supplied and preserves an existing value.
 - **Temporal ingress `request_id`:** the edge Envoy's own `x-request-id` after its request ID handling. Temporal's edge currently replaces external IDs, so this field cannot be assumed to equal the incoming value. Recording the incoming value requires a separate edge logging field.
 
-The proposed `customer_x_request_id` ingress field treats the incoming value as opaque text, with a 128-character limit. A longer ID would be truncated there. UUIDv4 is only this example's choice when generating a new ID; a value supplied by the caller is kept as-is and should not be assumed to be a UUID.
+The proposed `customer_x_request_id` ingress field treats the incoming value as opaque text, with a 128-byte limit. A longer ID would be truncated there. UUIDv4 is only this example's choice when generating a new ID; a value supplied by the caller is kept as-is and should not be assumed to be a UUID.
 
 An ID here is intended to identify a gRPC call. It is not a Workflow ID or the protobuf `RequestId` idempotency key. When no ID is already present, the interceptor generates one for each logical call. An application can intentionally reuse an ID by supplying it in the call context. gRPC transport retries may also reuse the same ID.
 
