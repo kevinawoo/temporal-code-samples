@@ -4,7 +4,7 @@ This sample adds an `x-request-id` gRPC metadata header to outbound Temporal Clo
 
 Use an opaque ID of 128 bytes or fewer so the complete value can be recorded. The sample generates a UUIDv4 when no ID is supplied; a caller-supplied ID does not need to be a UUID. Log the ID with the call in your application or proxy so you can share it during a support investigation.
 
-[`requestid/requestid.go`](requestid/requestid.go) provides unary and stream gRPC client interceptors through `RequestIDDialOptions`. Supply a single nonempty value in a call context with `metadata.AppendToOutgoingContext(ctx, "x-request-id", id)` if you already have an ID. Otherwise, the interceptor generates one each time it runs. SDK retries may produce another generated ID for the same operation, while a caller-supplied ID can be reused across attempts.
+[`requestid/requestid.go`](requestid/requestid.go) provides unary and stream gRPC client interceptors through `RequestIDDialOptions`. Supply a nonempty value in a call context with `metadata.AppendToOutgoingContext(ctx, "x-request-id", id)` if you already have an ID. If several values are present, the interceptor sends only the first nonempty one; if all are empty or absent, it generates a UUIDv4. The observer reports the single outbound `x-request-id` while leaving the caller's context unchanged. Values above 128 bytes may be truncated when recorded. SDK retries may produce another generated ID for the same operation, while a caller-supplied ID can be reused across attempts.
 
 ## Connect the Go SDK directly to Temporal Cloud
 
@@ -74,4 +74,4 @@ The starter then omits its interceptor, and the proxy log reports the ID it gene
 go test ./...
 ```
 
-The tests check UUIDv4 generation, preservation of an existing value, stream calls, and that the original context is unchanged.
+The tests check UUIDv4 generation, preservation of an existing value, normalization of duplicate values for unary and stream calls, and that the original context is unchanged.

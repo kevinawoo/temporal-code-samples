@@ -12,8 +12,10 @@ import (
 const RequestIDHeader = "x-request-id"
 
 // RequestIDDialOptions adds a request ID to each outbound gRPC attempt when
-// the caller has not already supplied one. observe may be nil. The options
-// work on Temporal SDK client connections and other outbound gRPC connections.
+// the caller has not already supplied one. Multiple x-request-id values are
+// reduced to the first nonempty value, so observe reports the outbound header.
+// observe may be nil. The options work on Temporal SDK client connections and
+// other outbound gRPC connections.
 func RequestIDDialOptions(observe func(method, requestID string)) []grpc.DialOption {
 	return []grpc.DialOption{
 		grpc.WithChainUnaryInterceptor(requestIDUnaryInterceptor(observe)),
@@ -63,8 +65,18 @@ func requestIDStreamInterceptor(observe func(method, requestID string)) grpc.Str
 
 func withRequestID(ctx context.Context) (context.Context, string, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
-	if values := md.Get(RequestIDHeader); len(values) > 0 && values[0] != "" {
-		return ctx, values[0], nil
+	values := md.Get(RequestIDHeader)
+	for _, value := range values {
+		if value != "" {
+			if len(values) == 1 {
+				return ctx, value, nil
+			}
+			// Forward one value so the observer reports the x-request-id sent on
+			// this call.
+			md = md.Copy()
+			md.Set(RequestIDHeader, value)
+			return metadata.NewOutgoingContext(ctx, md), value, nil
+		}
 	}
 
 	id, err := uuid.NewRandom()
@@ -72,7 +84,7 @@ func withRequestID(ctx context.Context) (context.Context, string, error) {
 		return nil, "", fmt.Errorf("generate request ID: %w", err)
 	}
 
-	// Replace an empty value instead of appending a second x-request-id value.
+	// Emit one generated value when the header is absent or all values are empty.
 	md = md.Copy()
 	md.Set(RequestIDHeader, id.String())
 	return metadata.NewOutgoingContext(ctx, md), id.String(), nil

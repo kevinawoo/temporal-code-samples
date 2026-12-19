@@ -2,6 +2,7 @@ package requestid
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -73,6 +74,60 @@ func TestUnaryKeepsExistingRequestID(t *testing.T) {
 	}
 }
 
+func TestUnaryNormalizesMultipleRequestIDs(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		values        []string
+		want          string
+		wantGenerated bool
+	}{
+		{name: "two nonempty values", values: []string{"first", "second"}, want: "first"},
+		{name: "empty then nonempty", values: []string{"", "second"}, want: "second"},
+		{name: "nonempty then empty", values: []string{"first", ""}, want: "first"},
+		{name: "all empty", values: []string{"", ""}, wantGenerated: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := metadata.AppendToOutgoingContext(context.Background(), "x-customer", "acme")
+			for _, value := range test.values {
+				ctx = metadata.AppendToOutgoingContext(ctx, RequestIDHeader, value)
+			}
+			var observed string
+			invoked := 0
+			interceptor := requestIDUnaryInterceptor(func(_, id string) { observed = id })
+			err := interceptor(ctx, "/test.Service/Call", nil, nil, nil,
+				func(outgoing context.Context, _ string, _, _ any, _ *grpc.ClientConn, _ ...grpc.CallOption) error {
+					invoked++
+					md, _ := metadata.FromOutgoingContext(outgoing)
+					if got := md.Get(RequestIDHeader); !slices.Equal(got, []string{observed}) {
+						t.Fatalf("outbound request ID %v differs from observed %q", got, observed)
+					}
+					if got := md.Get("x-customer"); !slices.Equal(got, []string{"acme"}) {
+						t.Fatalf("other metadata changed: %v", got)
+					}
+					return nil
+				})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if invoked != 1 {
+				t.Fatalf("invoked %d times, want one", invoked)
+			}
+			if test.wantGenerated {
+				parsed, err := uuid.Parse(observed)
+				if err != nil || parsed.Version() != 4 {
+					t.Fatalf("expected generated UUIDv4, got %q (%v)", observed, err)
+				}
+			} else if observed != test.want {
+				t.Fatalf("observed %q, want %q", observed, test.want)
+			}
+			md, _ := metadata.FromOutgoingContext(ctx)
+			if got := md.Get(RequestIDHeader); !slices.Equal(got, test.values) {
+				t.Fatalf("caller metadata changed: got %v, want %v", got, test.values)
+			}
+		})
+	}
+}
+
 func TestUnaryGeneratesWithoutOutgoingMetadata(t *testing.T) {
 	interceptor := requestIDUnaryInterceptor(nil)
 	err := interceptor(context.Background(), "/test.Service/Call", nil, nil, nil,
@@ -106,5 +161,58 @@ func TestStreamAddsIDAndReplacesEmptyValue(t *testing.T) {
 	parsed, err := uuid.Parse(observed)
 	if err != nil || parsed.Version() != 4 {
 		t.Fatalf("expected a UUIDv4, got %q (%v)", observed, err)
+	}
+}
+
+func TestStreamNormalizesMultipleRequestIDs(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		values        []string
+		want          string
+		wantGenerated bool
+	}{
+		{name: "two nonempty values", values: []string{"first", "second"}, want: "first"},
+		{name: "empty then nonempty", values: []string{"", "second"}, want: "second"},
+		{name: "all empty", values: []string{"", ""}, wantGenerated: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := metadata.AppendToOutgoingContext(context.Background(), "x-customer", "acme")
+			for _, value := range test.values {
+				ctx = metadata.AppendToOutgoingContext(ctx, RequestIDHeader, value)
+			}
+			var observed string
+			invoked := 0
+			interceptor := requestIDStreamInterceptor(func(_, id string) { observed = id })
+			_, err := interceptor(ctx, &grpc.StreamDesc{}, nil, "/test.Service/Stream",
+				func(outgoing context.Context, _ *grpc.StreamDesc, _ *grpc.ClientConn, _ string, _ ...grpc.CallOption) (grpc.ClientStream, error) {
+					invoked++
+					md, _ := metadata.FromOutgoingContext(outgoing)
+					if got := md.Get(RequestIDHeader); !slices.Equal(got, []string{observed}) {
+						t.Fatalf("outbound request ID %v differs from observed %q", got, observed)
+					}
+					if got := md.Get("x-customer"); !slices.Equal(got, []string{"acme"}) {
+						t.Fatalf("other metadata changed: %v", got)
+					}
+					return nil, nil
+				})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if invoked != 1 {
+				t.Fatalf("invoked %d times, want one", invoked)
+			}
+			if test.wantGenerated {
+				parsed, err := uuid.Parse(observed)
+				if err != nil || parsed.Version() != 4 {
+					t.Fatalf("expected generated UUIDv4, got %q (%v)", observed, err)
+				}
+			} else if observed != test.want {
+				t.Fatalf("observed %q, want %q", observed, test.want)
+			}
+			md, _ := metadata.FromOutgoingContext(ctx)
+			if got := md.Get(RequestIDHeader); !slices.Equal(got, test.values) {
+				t.Fatalf("caller metadata changed: got %v, want %v", got, test.values)
+			}
+		})
 	}
 }
