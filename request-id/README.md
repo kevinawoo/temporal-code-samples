@@ -1,19 +1,27 @@
-# `x-request-id` through Temporal Proxy
+# Add `x-request-id` to Temporal Cloud RPCs
 
-This example puts an `x-request-id` gRPC metadata value on calls made by the Temporal Go SDK. [Temporal Proxy](https://github.com/temporalio/temporal-proxy) already forwards this incoming metadata to its upstream. The same interceptor can optionally be installed on the proxy's upstream connection to generate an ID when the caller did not send one.
+This sample adds an `x-request-id` gRPC metadata header to outbound Temporal Cloud calls. Temporal can record the value so Support can correlate a call with your application or proxy logs. You can add the header when the Go SDK connects directly to Cloud or let [Temporal Proxy](https://github.com/temporalio/temporal-proxy) forward a header supplied by your application.
 
-The two IDs in the current Temporal Cloud ingress path have different meanings:
+Use an opaque ID of 128 bytes or fewer so the complete value can be recorded. The sample generates a UUIDv4 when no ID is supplied; a caller-supplied ID does not need to be a UUID. Log the ID with the call in your application or proxy so you can share it during a support investigation.
 
-- **Incoming `x-request-id`:** the value that a caller or customer proxy sent to Temporal's edge. This example generates a UUIDv4 when none is supplied and preserves an existing value.
-- **Temporal ingress `request_id`:** the edge Envoy's own `x-request-id` after its request ID handling. Temporal's edge currently replaces external IDs, so this field cannot be assumed to equal the incoming value. Recording the incoming value requires a separate edge logging field.
+[`requestid/requestid.go`](requestid/requestid.go) provides unary and stream gRPC client interceptors through `RequestIDDialOptions`. Supply a single nonempty value in a call context with `metadata.AppendToOutgoingContext(ctx, "x-request-id", id)` if you already have an ID. Otherwise, the interceptor generates one each time it runs. SDK retries may produce another generated ID for the same operation, while a caller-supplied ID can be reused across attempts.
 
-The proposed `customer_x_request_id` ingress field treats the incoming value as opaque text, with a 128-byte limit. A longer ID would be truncated there. UUIDv4 is only this example's choice when generating a new ID; a value supplied by the caller is kept as-is and should not be assumed to be a UUID.
+## Connect the Go SDK directly to Temporal Cloud
 
-An ID here is intended to identify a gRPC call. It is not a Workflow ID or the protobuf `RequestId` idempotency key. When no ID is already present, the interceptor generates one for each logical call. An application can intentionally reuse an ID by supplying it in the call context. gRPC transport retries may also reuse the same ID.
+From this `request-id` directory, set your Cloud endpoint, namespace, and API key, then run:
 
-## Run with the client interceptor
+```sh
+export TEMPORAL_ADDRESS='<cloud-endpoint>:7233'
+export TEMPORAL_NAMESPACE='<namespace>'
+export TEMPORAL_API_KEY='<api-key>'
+go run ./directcloud
+```
 
-Start a local Temporal dev server on `127.0.0.1:7233`:
+[`directcloud/main.go`](directcloud/main.go) connects with TLS and API-key authentication, then calls `GetSystemInfo`. It logs the gRPC method and `x-request-id` for each outbound attempt. The SDK may also call `GetSystemInfo` while connecting, so more than one ID may appear.
+
+## Run through Temporal Proxy locally
+
+The included proxy config points to a local Temporal dev server. Start the server on `127.0.0.1:7233`:
 
 ```sh
 temporal server start-dev --headless --ip 127.0.0.1 --port 7233
@@ -31,24 +39,22 @@ In this directory, run:
 go run ./starter
 ```
 
-The starter connects to the proxy on `localhost:7234` and makes a `GetSystemInfo` call. Its log shows the `x-request-id` assigned to each SDK gRPC call. The SDK may also make a `GetSystemInfo` call while dialing, so more than one ID may appear. Set `TEMPORAL_ADDRESS` and `TEMPORAL_NAMESPACE` if your proxy uses a different address or namespace.
+The starter connects to the proxy on `localhost:7234` and calls `GetSystemInfo`. It logs the `x-request-id` assigned to each SDK gRPC attempt. Set `TEMPORAL_ADDRESS` and `TEMPORAL_NAMESPACE` if your proxy uses a different address or namespace.
 
-[`temporalproxy/requestid.go`](temporalproxy/requestid.go) supplies both unary and stream client interceptors through `RequestIDDialOptions`. It keeps any nonempty outbound `x-request-id` already in the call context. For example, an application can supply its own value with `metadata.AppendToOutgoingContext(ctx, "x-request-id", id)`. If there is no value, it generates a UUIDv4. The interceptor reports the chosen value to the sample's logger without changing the caller's context.
-
-Temporal Proxy's [`forwardContext`](https://github.com/temporalio/temporal-proxy/blob/main/internal/proxy/forward.go) copies incoming metadata to the outgoing call except for transport and reserved headers. `x-request-id` is not in those exclusions, so the client-set value passes through the proxy without a proxy code change.
+Temporal Proxy forwards the client's `x-request-id` with the call. Its [`forwardContext`](https://github.com/temporalio/temporal-proxy/blob/main/internal/proxy/forward.go) copies incoming metadata to the outgoing call, so forwarding a client-set ID needs no proxy code change.
 
 ## Generate an ID in Temporal Proxy when the caller has none
 
-This is an optional source-level example for the proxy's outbound connection. Temporal Proxy has no YAML setting for a generated `x-request-id`; the interceptor must be installed where upstream dial options are assembled.
+To generate an ID for applications that do not supply one, install the interceptor on the proxy's outbound connection. This is an optional source-level example; the proxy has no YAML setting for generating `x-request-id`.
 
-Copy [`temporalproxy/requestid.go`](temporalproxy/requestid.go) into a Temporal Proxy checkout as `internal/proxy/requestid.go`. Its `package proxy` declaration already matches that destination. In `internal/dataplane/upstreams.go`, immediately after the `dialOpts := proxy.TranslationDialOptions(p.Translator, binding.Wire)` line in `newUpstreamForwarder`, add:
+Copy [`requestid/requestid.go`](requestid/requestid.go) into a Temporal Proxy checkout as `internal/proxy/requestid.go`, and change its first line from `package requestid` to `package proxy`. In `internal/dataplane/upstreams.go`, immediately after the `dialOpts := proxy.TranslationDialOptions(p.Translator, binding.Wire)` line in `newUpstreamForwarder`, add:
 
 ```go
 dialOpts = append(dialOpts, proxy.RequestIDDialOptions(func(method, id string) {
 	p.Logger.Info("outbound request ID",
 		tag.String("upstream", up.Name),
 		tag.String("method", method),
-		tag.String("request_id", id))
+		tag.String("x-request-id", id))
 })...)
 ```
 
@@ -60,7 +66,7 @@ With this proxy change, `go run ./starter` supplies the ID and the proxy preserv
 REQUEST_ID_SOURCE=proxy go run ./starter
 ```
 
-The starter then omits its interceptor, and the proxy log reports the ID it generated for the outbound call. A proxy-generated value is the value Temporal's edge receives; it is distinct from an ID supplied by the original customer application.
+The starter then omits its interceptor, and the proxy log reports the ID it generated for the outbound call. If your proxy connects to Temporal Cloud, that is the ID Cloud receives.
 
 ## Check the interceptor
 
@@ -68,4 +74,4 @@ The starter then omits its interceptor, and the proxy log reports the ID it gene
 go test ./...
 ```
 
-The tests check a UUIDv4 per call, preservation of an existing value, stream calls, and that the original context is unchanged.
+The tests check UUIDv4 generation, preservation of an existing value, stream calls, and that the original context is unchanged.
