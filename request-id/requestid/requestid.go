@@ -1,5 +1,4 @@
-// This file can also be copied verbatim into temporal-proxy/internal/proxy.
-package proxy
+package requestid
 
 import (
 	"context"
@@ -12,9 +11,9 @@ import (
 
 const RequestIDHeader = "x-request-id"
 
-// RequestIDDialOptions adds a request ID to each outbound gRPC call when the
-// caller has not already supplied one. observe may be nil. The same options
-// work on a Temporal SDK client connection or a Temporal Proxy upstream.
+// RequestIDDialOptions adds a request ID to each outbound gRPC attempt when
+// the caller has not already supplied one. observe may be nil. The options
+// work on Temporal SDK client connections and other outbound gRPC connections.
 func RequestIDDialOptions(observe func(method, requestID string)) []grpc.DialOption {
 	return []grpc.DialOption{
 		grpc.WithChainUnaryInterceptor(requestIDUnaryInterceptor(observe)),

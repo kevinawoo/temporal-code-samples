@@ -10,7 +10,7 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
-	requestid "github.com/kevinawoo/temporal-code-samples/request-id/temporalproxy"
+	"github.com/kevinawoo/temporal-code-samples/request-id/requestid"
 )
 
 func main() {
